@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Flappy Bird</title>
+
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial;
+        }
+
+        canvas {
+            border: 2px solid black;
+            background: skyblue;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Flappy Bird</h1>
+    <p>점수: <span id="score">0</span> | 최고 기록 : <span id="highScore">0</span> </p>
+    <p>조작: Space 키 또는 마우스 클릭<button id="restartBtn" onclick="restart(); this.blur();">다시 시작</button></p>
+    <p>일시정지: P or p 키</p>
+    <div>
+    <span>스킨 선택: </span>
+    <button onclick="selectBirdColor('yellow'); this.blur();">노랑</button>
+    <button onclick="selectBirdColor('red'); this.blur();">빨강</button>
+    <button onclick="selectBirdColor('dodgerblue'); this.blur();">파랑</button>
+    </div>
+    <canvas id="gameCanvas" width="400" height="500"></canvas>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreText = document.getElementById('score');
+        let score = 0;
+        let gameOver = false;
+
+        const bird = {
+            x: 80,
+            y: 250,
+            radius: 15,
+            gravity: 0.3,
+            jumpPower: -8,
+            velocity: 0,
+            color: 'yellow'
+        };
+
+        function drawBird() {
+            ctx.fillStyle = bird.color;
+            ctx.beginPath();
+            ctx.arc(bird.x, bird.y, bird.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = 'black';
+            ctx.beginPath();
+            ctx.arc(bird.x + 5, bird.y - 5, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function selectBirdColor(color) {
+            bird.color = color;
+        }
+        
+        function moveBird() {
+            bird.velocity += bird.gravity;
+            bird.y += bird.velocity;
+
+            if (bird.y - bird.radius < 0 || bird.y + bird.radius > canvas.height) {
+                endGame();
+            }
+        }
+
+        function jump() {
+            if (gameOver || countdown > 0 || ispaused) return;
+            bird.velocity = bird.jumpPower;
+        }
+
+        document.addEventListener('keydown', function (event) {
+            if (event.code === 'Space') {
+                jump();
+            }
+            if (event.key === 'P' || event.key === 'p') {
+                togglePause();
+            }
+        });
+        canvas.addEventListener('click', jump);
+
+        let countdown = 3;
+        let countdownTimer = null;
+
+        function startCountdown() {
+            countdown = 3;
+            if (countdownTimer) clearInterval(countdownTimer);
+            countdownTimer = setInterval(function () {
+                countdown--;
+                if (countdown <= 0) clearInterval(countdownTimer);
+            }, 1000);
+        }
+
+        let pipes = [];
+        const pipeWidth = 60;
+        const pipeGap = 140;
+        const pipeSpeed = 3;
+
+        function createPipe() {
+            if (countdown > 0 || gameOver || ispaused) return;
+            const topHeight = Math.random() * 220 + 50;
+            pipes.push({
+                x: canvas.width,
+                topHeight: topHeight,
+                bottomY: topHeight + pipeGap,
+                passed: false
+            });
+        }
+
+        function drawPipes() {
+            ctx.fillStyle = 'green';
+            for (let p of pipes) {
+                ctx.fillRect(p.x, 0, pipeWidth, p.topHeight);
+                ctx.fillRect(p.x, p.bottomY, pipeWidth, canvas.height - p.bottomY);
+            }
+        }
+
+        function movePipes() {
+            for (let p of pipes) {
+                p.x -= pipeSpeed;
+                if (!p.passed && p.x + pipeWidth < bird.x) {
+                    score++;
+                    scoreText.textContent = score;
+                    p.passed = true;
+
+                    updateHighScore();
+                }
+            }
+            for (let i = pipes.length - 1; i >= 0; i--) {
+                if (pipes[i].x + pipeWidth < 0) {
+                    pipes.splice(i, 1);
+                }
+            }
+        }
+
+        function checkCollision() {
+            const birdTop = bird.y - bird.radius;
+            const birdBottom = bird.y + bird.radius;
+            const birdLeft = bird.x - bird.radius;
+            const birdRight = bird.x + bird.radius;
+
+            for (let p of pipes) {
+                const pipeLeft = p.x;
+                const pipeRight = p.x + pipeWidth;
+
+                const hitTopPipe = birdRight > pipeLeft && 
+                    birdLeft < pipeRight && 
+                    birdTop < p.topHeight;
+
+                const hitBottomPipe = birdRight > pipeLeft && 
+                    birdLeft < pipeRight && 
+                    birdBottom > p.bottomY;
+
+                if (hitTopPipe || hitBottomPipe) {
+                    endGame();
+                    break;
+                }
+            }
+        }
+
+        function endGame() {
+            gameOver = true;
+            updateHighScore();
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'white';
+            ctx.font = '32px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('게임 오버!', canvas.width / 2, canvas.height / 2 - 30);
+            ctx.fillText('점수 : ' + score, canvas.width / 2, canvas.height / 2 + 20);
+        }
+
+        function restart() {
+            bird.y = 250;
+            bird.velocity = 0;
+            pipes = [];
+            score = 0;
+            scoreText.textContent = score;
+
+            if (gameOver) {
+                gameOver = false;
+                startCountdown();
+                gameLoop();
+            } else {
+                startCountdown();
+            }
+        }
+
+        const highScoreText = document.getElementById('highScore');
+        let highScore = Number(localStorage.getItem('highScore')) || 0;
+        highScoreText.textContent = highScore;
+
+        function updateHighScore() {
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('highScore', highScore);
+                highScoreText.textContent = highScore;
+            }
+        }
+
+        let ispaused = false;
+
+        function togglePause(){
+            ispaused = !ispaused;
+            if(!ispaused){
+                gameLoop();
+            }
+
+        }
+
+        function gameLoop() {
+            if (gameOver) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height); 
+
+            if (ispaused) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'white';
+                ctx.font = '32px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('일시정지', canvas.width / 2, canvas.height / 2);
+                return;
+            }
+
+            if (countdown > 0) {
+                drawBird();
+                ctx.fillStyle = 'white';
+                ctx.font = '80px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(countdown, canvas.width / 2, canvas.height / 2);
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+
+            drawBird();
+            moveBird();
+            drawPipes();
+            movePipes();
+            checkCollision();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        setInterval(createPipe, 1500);
+        startCountdown();
+        gameLoop();
+    </script>
+
+</body>
+
+</html>
