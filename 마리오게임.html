@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Mini Mario</title>
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial;
+        }
+
+        canvas {
+            border: 2px solid black;
+            background: skyblue;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Mini Mario</h1>
+    <p>점수: <span id="score">0</span> | 생명: <span id="lifes">3</span></p>
+    <p>조작: ← / → 이동, Space 점프 (2단 점프 가능)</p>
+    <canvas id="gameCanvas" width="700" height="400"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const lifesElement = document.getElementById('lifes');
+
+        let score = 0;
+        let lifes = 3;
+        let gameOver = false;
+        let gameClear = false;
+        const gravity = 0.6;
+
+        // 카메라 및 맵 설정
+        let cameraX = 0;
+        const mapWidth = 2000;
+
+        // 확장된 맵에 맞춰 발판 배치
+        const platforms = [
+            { x: 0, y: 360, width: mapWidth, height: 40 }, // 전체 바닥
+            { x: 140, y: 290, width: 120, height: 20 },
+            { x: 320, y: 230, width: 120, height: 20 },
+            { x: 500, y: 170, width: 120, height: 20 },
+            { x: 750, y: 280, width: 140, height: 20 },
+            { x: 960, y: 210, width: 140, height: 20 },
+            { x: 1180, y: 150, width: 140, height: 20 },
+            { x: 1420, y: 260, width: 150, height: 20 },
+            { x: 1650, y: 200, width: 130, height: 20 }
+        ];
+
+        function drawPlatforms() {
+            ctx.fillStyle = 'brown';
+            for (let platform of platforms) {
+                ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+            }
+        }
+
+        // 확장된 맵에 맞춰 코인 배치
+        const coins = [
+            { x: 180, y: 250, radius: 10, collected: false },
+            { x: 360, y: 190, radius: 10, collected: false },
+            { x: 540, y: 130, radius: 10, collected: false },
+            { x: 820, y: 240, radius: 10, collected: false },
+            { x: 1030, y: 170, radius: 10, collected: false },
+            { x: 1250, y: 110, radius: 10, collected: false },
+            { x: 1495, y: 220, radius: 10, collected: false },
+            { x: 1715, y: 160, radius: 10, collected: false }
+        ];
+
+        function drawCoins() {
+            ctx.fillStyle = 'gold';
+            for (let coin of coins) {
+                if (coin.collected) continue;
+                ctx.beginPath();
+                ctx.arc(coin.x, coin.y, coin.radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // 맵 끝쪽으로 이동한 깃발(골)
+        const goal = { x: 1900, y: 300, width: 30, height: 60 };
+
+        function drawGoal() {
+            ctx.fillStyle = 'green';
+            ctx.fillRect(goal.x, goal.y, goal.width, goal.height);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(goal.x + 5, goal.y + 10, 20, 15);
+        }
+
+        const player = {
+            x: 50,
+            y: 300,
+            width: 35,
+            height: 45,
+            dx: 0,
+            dy: 0,
+            speed: 5,
+            jumpPower: 12,
+            jumpCount: 0,
+            maxJumps: 2,
+            invincible: false,
+            invincibleTimer: 0,
+            onGround: false
+        };
+
+        function drawPlayer() {
+            // 무적 상태일 때 5프레임 간격으로 반투명 깜빡임 처리
+            if (player.invincible && Math.floor(player.invincibleTimer / 5) % 2 === 0) {
+                ctx.globalAlpha = 0.4;
+            }
+
+            ctx.fillStyle = 'red';
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.fillStyle = 'blue';
+            ctx.fillRect(player.x, player.y + 20, player.width, 25);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(player.x + 8, player.y + 10, 6, 6);
+            ctx.fillRect(player.x + 22, player.y + 10, 6, 6);
+
+            // 다른 요소에 영향을 주지 않도록 투명도 원상복구
+            ctx.globalAlpha = 1.0;
+        }
+
+        const keys = {};
+        document.addEventListener('keydown', function (event) {
+            // 스페이스바 기본 스크롤 방지 및 중복 입력 제어
+            if (event.code === 'Space') {
+                event.preventDefault();
+                if (!keys['Space'] && player.jumpCount < player.maxJumps) {
+                    player.dy = -player.jumpPower;
+                    player.jumpCount++;
+                    player.onGround = false;
+                }
+            }
+            keys[event.code] = true;
+        });
+
+        document.addEventListener('keyup', function (event) {
+            keys[event.code] = false;
+        });
+
+        function movePlayer() {
+            player.dx = 0;
+            if (keys['ArrowLeft']) {
+                player.dx = -player.speed;
+            }
+            if (keys['ArrowRight']) {
+                player.dx = player.speed;
+            }
+            player.x += player.dx;
+
+            player.dy += gravity;
+            player.y += player.dy;
+
+            // 매 프레임 착지 상태 초기화 후 발판 충돌 검사
+            player.onGround = false;
+            for (let platform of platforms) {
+                if (player.x < platform.x + platform.width &&
+                    player.x + player.width > platform.x &&
+                    player.y < platform.y + platform.height &&
+                    player.y + player.height > platform.y) {
+                    if (player.dy > 0) {
+                        player.y = platform.y - player.height;
+                        player.dy = 0;
+                        player.onGround = true;
+                        player.jumpCount = 0; // 땅에 닿으면 점프 횟수 초기화
+                    }
+                }
+            }
+
+            // 맵 좌우 끝 경계 제한 (canvas.width 대신 mapWidth 사용)
+            if (player.x < 0) {
+                player.x = 0;
+            }
+            if (player.x + player.width > mapWidth) {
+                player.x = mapWidth - player.width;
+            }
+
+            // 무적 타이머 감소 및 해제
+            if (player.invincible) {
+                player.invincibleTimer--;
+                if (player.invincibleTimer <= 0) {
+                    player.invincible = false;
+                }
+            }
+
+            // 카메라 위치 업데이트 (플레이어를 화면 중앙에 유지하되 맵 끝은 넘지 않음)
+            cameraX = player.x - canvas.width / 2 + player.width / 2;
+            if (cameraX < 0) cameraX = 0;
+            if (cameraX > mapWidth - canvas.width) cameraX = mapWidth - canvas.width;
+        }
+
+        function checkCoinCollection() {
+            for (let coin of coins) {
+                if (coin.collected) continue;
+                const playerCenterX = player.x + player.width / 2;
+                const playerCenterY = player.y + player.height / 2;
+                const dx = playerCenterX - coin.x;
+                const dy = playerCenterY - coin.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                if (distance < coin.radius + player.width / 3) {
+                    coin.collected = true;
+                    score += 1;
+                    scoreElement.textContent = score;
+                }
+            }
+        }
+
+        function checkGoalCollection() {
+            if (player.x < goal.x + goal.width &&
+                player.x + player.width > goal.x &&
+                player.y < goal.y + goal.height &&
+                player.y + player.height > goal.y
+            ) {
+                clearGame();
+            }
+        }
+
+        function drawMessage(message) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'white';
+            ctx.font = '36px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(message, canvas.width / 2, canvas.height / 2 - 20);
+            ctx.fillText('점수: ' + score, canvas.width / 2, canvas.height / 2 + 30);
+        }
+
+        function clearGame() {
+            gameClear = true;
+            drawMessage('게임 클리어!');
+        }
+
+        function endGame() {
+            gameOver = true;
+            drawMessage('게임 오버!');
+        }
+
+        // 확장된 맵에 맞춰 적 추가 배치
+        const enemies = [
+            { x: 250, y: 330, width: 35, height: 30, dx: 2, minX: 180, maxX: 360, alive: true },
+            { x: 350, y: 200, width: 35, height: 30, dx: 1.5, minX: 320, maxX: 440, alive: true },
+            { x: 850, y: 330, width: 35, height: 30, dx: 2.5, minX: 750, maxX: 1050, alive: true },
+            { x: 1200, y: 120, width: 35, height: 30, dx: 1.5, minX: 1180, maxX: 1320, alive: true },
+            { x: 1550, y: 330, width: 35, height: 30, dx: 3, minX: 1400, maxX: 1750, alive: true }
+        ];
+
+        function drawEnemies() {
+            for (let enemy of enemies) {
+                if (!enemy.alive) continue;
+                ctx.fillStyle = 'purple';
+                ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+                ctx.fillStyle = 'white';
+                ctx.fillRect(enemy.x + 7, enemy.y + 8, 6, 6);
+                ctx.fillRect(enemy.x + 22, enemy.y + 8, 6, 6);
+            }
+        }
+
+        function moveEnemies() {
+            for (let enemy of enemies) {
+                if (!enemy.alive) continue;
+                enemy.x += enemy.dx;
+                if (enemy.x < enemy.minX || enemy.x + enemy.width > enemy.maxX) {
+                    enemy.dx *= -1;
+                }
+            }
+        }
+
+        function checkEnemyCollisions() {
+            for (let enemy of enemies) {
+                if (!enemy.alive) continue;
+                const isHit = player.x < enemy.x + enemy.width &&
+                    player.x + player.width > enemy.x &&
+                    player.y < enemy.y + enemy.height &&
+                    player.y + player.height > enemy.y;
+                if (isHit) {
+                    const playerBottom = player.y + player.height;
+                    const enemyTop = enemy.y;
+                    if (player.dy > 0 && playerBottom - enemyTop < 15) {
+                        enemy.alive = false;
+                        player.dy = -8;
+                        player.jumpCount = 1; // 적을 밟고 튀어오른 뒤 공중 점프 1회 허용
+                        score += 2;
+                        scoreElement.textContent = score;
+                    } else if (!player.invincible) {
+                        lifes -= 1;
+                        lifesElement.textContent = lifes;
+                        player.invincible = true;
+                        player.invincibleTimer = 90;
+                        if (lifes <= 0) {
+                            endGame();
+                        }
+                    }
+                }
+            }
+        }
+
+        function gameLoop() {
+            if (gameOver || gameClear) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 카메라 이동 적용 구간 시작
+            ctx.save();
+            ctx.translate(-cameraX, 0);
+
+            drawPlatforms();
+            drawCoins();
+            drawGoal();
+            drawPlayer();
+            drawEnemies();
+
+            ctx.restore();
+            // 카메라 이동 적용 구간 끝
+
+            movePlayer();
+            moveEnemies();
+            checkCoinCollection();
+            checkGoalCollection();
+            checkEnemyCollisions();
+
+            requestAnimationFrame(gameLoop);
+        }
+        gameLoop();
+    </script>
+
+</body>
+
+</html>
