@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Phaser Mini Mario (Multi Stage)</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial, sans-serif;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Phaser Mini Mario</h1>
+    <p>조작: ← / → 이동, Space 점프, R 다시 시작</p>
+
+    <script>
+        const GAME_WIDTH = 700;
+        const GAME_HEIGHT = 400;
+
+        const config = {
+            type: Phaser.AUTO,
+            width: GAME_WIDTH,
+            height: GAME_HEIGHT,
+            backgroundColor: "#87ceeb",
+            physics: {
+                default: "arcade",
+                arcade: {
+                    gravity: { y: 900 },
+                    debug: false
+                }
+            },
+            scene: {
+                create: create,
+                update: update
+            }
+        };
+        const game = new Phaser.Game(config);
+
+        const STAGES = [
+            {
+                name: "STAGE 1",
+                spawn: { x: 50, y: 280 },
+                platforms: [
+                    // 중간 낙사 구멍(x: 260~330)을 둔 분할 바닥
+                    { x: 0, y: 360, width: 260, height: 40 },
+                    { x: 330, y: 360, width: 370, height: 40 },
+                    { x: 130, y: 290, width: 110, height: 20 },
+                    { x: 320, y: 230, width: 120, height: 20 },
+                    { x: 500, y: 170, width: 120, height: 20 }
+                ],
+                breakableBlocks: [
+                    { x: 180, y: 210, width: 36, height: 24, hasCoin: true },
+                    { x: 365, y: 150, width: 36, height: 24, hasCoin: false }
+                ],
+                coins: [
+                    { x: 185, y: 255 },
+                    { x: 380, y: 195 },
+                    { x: 560, y: 135 }
+                ],
+                enemies: [
+                    { x: 360, y: 320, speed: 110, minX: 340, maxX: 520 },
+                    { x: 520, y: 135, speed: 80, minX: 500, maxX: 615 }
+                ],
+                goal: { x: 650, y: 300, width: 30, height: 60 }
+            },
+            {
+                name: "STAGE 2",
+                spawn: { x: 40, y: 280 },
+                platforms: [
+                    // 낙사 구간 2곳
+                    { x: 0, y: 360, width: 190, height: 40 },
+                    { x: 260, y: 360, width: 180, height: 40 },
+                    { x: 510, y: 360, width: 190, height: 40 },
+                    { x: 110, y: 280, width: 100, height: 20 },
+                    { x: 280, y: 220, width: 110, height: 20 },
+                    { x: 460, y: 165, width: 110, height: 20 }
+                ],
+                breakableBlocks: [
+                    { x: 315, y: 140, width: 36, height: 24, hasCoin: true },
+                    { x: 500, y: 90, width: 36, height: 24, hasCoin: true }
+                ],
+                coins: [
+                    { x: 160, y: 245 },
+                    { x: 335, y: 185 },
+                    { x: 515, y: 130 },
+                    { x: 580, y: 325 }
+                ],
+                enemies: [
+                    { x: 290, y: 320, speed: 130, minX: 265, maxX: 435 },
+                    { x: 475, y: 130, speed: 100, minX: 460, maxX: 565 },
+                    { x: 540, y: 320, speed: 115, minX: 515, maxX: 640 }
+                ],
+                goal: { x: 655, y: 300, width: 30, height: 60 }
+            }
+        ];
+
+        let scene;
+        let currentStageIndex = 0;
+        let score = 0;
+        let life = 3;
+        let gameOver = false;
+        let invulnerable = false;
+
+        let platforms;
+        let breakableBlocks;
+        let coins;
+        let enemies;
+        let goal;
+        let player;
+
+        let cursors;
+        let spaceKey;
+        let rKey;
+
+        let infoText;
+        let stageBannerText;
+
+        function create() {
+            scene = this;
+            currentStageIndex = 0;
+            score = 0;
+            life = 3;
+            gameOver = false;
+            invulnerable = false;
+
+            createTextures(this);
+
+            cursors = this.input.keyboard.createCursorKeys();
+            spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+            rKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
+
+            infoText = this.add.text(10, 10, "", {
+                fontSize: "19px",
+                color: "#000000"
+            }).setDepth(15);
+
+            stageBannerText = this.add.text(GAME_WIDTH / 2, 48, "", {
+                fontSize: "16px",
+                color: "#111111",
+                fontStyle: "bold"
+            }).setOrigin(0.5, 0).setDepth(15);
+
+            loadStage(currentStageIndex);
+            updateInfo();
+        }
+
+        function createTextures(ctx) {
+            if (!ctx.textures.exists("player")) {
+                const g = ctx.add.graphics();
+                g.fillStyle(0xff0000);
+                g.fillRect(0, 0, 35, 45);
+                g.fillStyle(0x0000ff);
+                g.fillRect(0, 20, 35, 25);
+                g.fillStyle(0xffffff);
+                g.fillRect(8, 8, 6, 6);
+                g.fillRect(22, 8, 6, 6);
+                g.generateTexture("player", 35, 45);
+                g.destroy();
+            }
+
+            if (!ctx.textures.exists("enemy")) {
+                const e = ctx.add.graphics();
+                e.fillStyle(0x800080);
+                e.fillRect(0, 0, 35, 30);
+                e.fillStyle(0xffffff);
+                e.fillRect(7, 8, 6, 6);
+                e.fillRect(22, 8, 6, 6);
+                e.generateTexture("enemy", 35, 30);
+                e.destroy();
+            }
+
+            if (!ctx.textures.exists("particle")) {
+                const p = ctx.add.graphics();
+                p.fillStyle(0xffffff);
+                p.fillRect(0, 0, 6, 6);
+                p.generateTexture("particle", 6, 6);
+                p.destroy();
+            }
+        }
+
+        function clearStageObjects() {
+            if (platforms) platforms.clear(true, true);
+            if (breakableBlocks) breakableBlocks.clear(true, true);
+            if (coins) coins.clear(true, true);
+            if (enemies) enemies.clear(true, true);
+            if (goal) {
+                goal.destroy();
+                goal = null;
+            }
+            if (scene.goalFlag) {
+                scene.goalFlag.destroy();
+                scene.goalFlag = null;
+            }
+            if (player) {
+                player.destroy();
+                player = null;
+            }
+        }
+
+        function loadStage(stageIndex) {
+            clearStageObjects();
+            invulnerable = false;
+
+            const stage = STAGES[stageIndex];
+            stageBannerText.setText(stage.name + " (" + (stageIndex + 1) + " / " + STAGES.length + ")");
+
+            // 1. 플랫폼(바닥 낙사 구멍 포함) 생성
+            platforms = scene.physics.add.staticGroup();
+            for (let p of stage.platforms) {
+                const rect = scene.add.rectangle(p.x, p.y, p.width, p.height, 0xa0522d).setOrigin(0, 0);
+                platforms.add(rect);
+
+                rect.body.checkCollision.down = false;
+                rect.body.checkCollision.left = false;
+                rect.body.checkCollision.right = false;
+            }
+
+            // 2. 부서지는 블록 생성 (상하좌우 충돌 허용으로 머리 박치기 판정 가능)
+            breakableBlocks = scene.physics.add.staticGroup();
+            for (let b of stage.breakableBlocks) {
+                const block = scene.add.rectangle(b.x, b.y, b.width, b.height, 0xd2691e).setOrigin(0, 0);
+                breakableBlocks.add(block);
+                block.setData("hasCoin", Boolean(b.hasCoin));
+            }
+
+            // 3. 코인 생성
+            coins = scene.physics.add.staticGroup();
+            for (let c of stage.coins) {
+                coins.add(scene.add.circle(c.x, c.y, 10, 0xffd700));
+            }
+
+            // 4. 골 지점 생성
+            goal = scene.add.rectangle(stage.goal.x, stage.goal.y, stage.goal.width, stage.goal.height, 0x008000).setOrigin(0, 0);
+            scene.goalFlag = scene.add.rectangle(stage.goal.x + 5, stage.goal.y + 10, 20, 15, 0xffffff).setOrigin(0, 0);
+            scene.physics.add.existing(goal, true);
+
+            // 5. 플레이어 생성
+            player = scene.physics.add.sprite(stage.spawn.x, stage.spawn.y, "player").setOrigin(0, 0);
+            player.setCollideWorldBounds(true);
+            scene.physics.world.setBoundsCollision(true, true, true, false);
+
+            scene.physics.add.collider(player, platforms);
+            scene.physics.add.collider(player, breakableBlocks, hitBreakableBlock);
+
+            // 6. 적 생성
+            enemies = scene.physics.add.group();
+            for (let d of stage.enemies) {
+                const enemy = enemies.create(d.x, d.y, "enemy").setOrigin(0, 0);
+                enemy.setData("minX", d.minX);
+                enemy.setData("maxX", d.maxX);
+                enemy.setData("speed", d.speed);
+                enemy.setCollideWorldBounds(true);
+                enemy.setVelocityX(d.speed);
+            }
+            scene.physics.add.collider(enemies, platforms);
+            scene.physics.add.collider(enemies, breakableBlocks);
+
+            // 7. 오버랩 이벤트
+            scene.physics.add.overlap(player, coins, collectCoin);
+            scene.physics.add.overlap(player, goal, reachGoal);
+            scene.physics.add.overlap(player, enemies, hitEnemy);
+        }
+
+        function spawnBurst(x, y, color, count) {
+            const emitter = scene.add.particles(x, y, "particle", {
+                speed: { min: 60, max: 190 },
+                angle: { min: 0, max: 360 },
+                scale: { start: 1.2, end: 0 },
+                lifespan: 350,
+                tint: color,
+                emitting: false
+            });
+            emitter.explode(count || 10);
+            scene.time.delayedCall(450, () => emitter.destroy());
+        }
+
+        function hitBreakableBlock(playerObj, block) {
+            if (gameOver || !block.active) return;
+
+            // 플레이어가 블록 아래에서 위로 점프해 머리로 부딪혔을 때 파괴
+            const hitFromBelow = playerObj.body.touching.up && block.body.touching.down;
+            if (hitFromBelow) {
+                const bx = block.x + block.width / 2;
+                const by = block.y + block.height / 2;
+                const hasCoin = block.getData("hasCoin");
+
+                spawnBurst(bx, by, 0xd2691e, 12);
+                scene.cameras.main.shake(90, 0.006);
+
+                breakableBlocks.remove(block, true, true);
+                score += 1;
+
+                if (hasCoin) {
+                    const bonusCoin = scene.add.circle(bx, by - 22, 10, 0xffd700);
+                    coins.add(bonusCoin);
+                    spawnBurst(bx, by - 22, 0xffd700, 8);
+                }
+
+                updateInfo();
+            }
+        }
+
+        function update() {
+            if (Phaser.Input.Keyboard.JustDown(rKey)) {
+                this.scene.restart();
+                return;
+            }
+
+            if (gameOver || !player) return;
+
+            // 좌우 이동 및 정지
+            if (cursors.left.isDown) {
+                player.setVelocityX(-300);
+            } else if (cursors.right.isDown) {
+                player.setVelocityX(300);
+            } else {
+                player.setVelocityX(0);
+            }
+
+            // 점프
+            if (Phaser.Input.Keyboard.JustDown(spaceKey) && player.body.onFloor()) {
+                player.setVelocityY(-470);
+            }
+
+            // 적 왕복 이동
+            enemies.getChildren().forEach(function (enemy) {
+                if (!enemy.active) return;
+                if (enemy.x <= enemy.getData("minX")) {
+                    enemy.setVelocityX(Math.abs(enemy.getData("speed")));
+                } else if (enemy.x + enemy.width >= enemy.getData("maxX")) {
+                    enemy.setVelocityX(-Math.abs(enemy.getData("speed")));
+                }
+            });
+
+            // 낙사 구간 체크
+            if (player.y > GAME_HEIGHT + 20) {
+                life--;
+                updateInfo();
+                scene.cameras.main.shake(150, 0.012);
+
+                if (life <= 0) {
+                    endGame();
+                } else {
+                    resetPlayer();
+                }
+            }
+        }
+
+        function updateInfo() {
+            infoText.setText("점수: " + score + "  생명: " + life);
+        }
+
+        function collectCoin(playerObj, coin) {
+            spawnBurst(coin.x, coin.y, 0xffd700, 8);
+            coin.destroy();
+            score++;
+            updateInfo();
+        }
+
+        function hitEnemy(playerObj, enemy) {
+            if (gameOver || !enemy.active) return;
+
+            const falling = playerObj.body.velocity.y > 0;
+            const onHead = playerObj.body.bottom <= enemy.body.top + 15;
+
+            if (falling && onHead) {
+                spawnBurst(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2, 0x800080, 12);
+                scene.cameras.main.shake(100, 0.008);
+                enemy.destroy();
+                playerObj.setVelocityY(-300);
+                score += 2;
+            } else {
+                if (invulnerable) return;
+
+                life--;
+                scene.cameras.main.shake(140, 0.01);
+                resetPlayer();
+
+                if (life <= 0) {
+                    endGame();
+                }
+            }
+            updateInfo();
+        }
+
+        function resetPlayer() {
+            const spawn = STAGES[currentStageIndex].spawn;
+            player.body.reset(spawn.x, spawn.y);
+            invulnerable = true;
+            player.setTint(0xff8888);
+
+            scene.time.delayedCall(1000, () => {
+                if (!player || !player.active) return;
+                invulnerable = false;
+                player.clearTint();
+            });
+        }
+
+        function reachGoal() {
+            if (gameOver) return;
+
+            if (currentStageIndex + 1 < STAGES.length) {
+                currentStageIndex++;
+                score += 5;
+                updateInfo();
+                loadStage(currentStageIndex);
+            } else {
+                gameOver = true;
+                scene.physics.pause();
+                showMessage("게임 클리어!");
+            }
+        }
+
+        function showMessage(message) {
+            scene.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.7).setOrigin(0, 0).setDepth(20);
+            scene.add.text(350, 170, message, { fontSize: "36px", color: "#ffffff", padding: { top: 10 } }).setOrigin(0.5).setDepth(21);
+            scene.add.text(350, 220, "점수: " + score, { fontSize: "28px", color: "#ffffff" }).setOrigin(0.5).setDepth(21);
+            scene.add.text(350, 270, "R키를 눌러 다시 시작", { fontSize: "18px", color: "#cccccc" }).setOrigin(0.5).setDepth(21);
+        }
+
+        function endGame() {
+            if (gameOver) return;
+            gameOver = true;
+            scene.physics.pause();
+            showMessage("게임 오버!");
+        }
+    </script>
+
+</body>
+
+</html>
